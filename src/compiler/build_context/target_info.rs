@@ -25,6 +25,7 @@ use cargo_util_schemas::core::CrateType;
 use serde::Deserialize;
 
 use cargo_util::collections::HashMap;
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
 use std::path::PathBuf;
@@ -324,34 +325,32 @@ impl TargetInfo {
 
             let mut supports_std: Option<bool> = None;
 
-            // The '--print=target-spec-json' is an unstable option of rustc, therefore only
-            // try to fetch this information if rustc allows nightly features. Additionally,
-            // to avoid making two rustc queries when not required, only try to fetch the
-            // target-spec when the '-Zbuild-std' option is passed.
+            // The '--print=target-standard-library-support' is an unstable option of rustc,
+            // therefore only try to fetch this information if rustc allows nightly features.
+            // Additionally, to avoid making two rustc queries when not required, only try
+            // to fetch the std support when the '-Zbuild-std' option is passed.
             if gctx.cli_unstable().build_std.is_some() {
-                let mut target_spec_process = rustc.workspace_process();
-                apply_env_config(gctx, &mut target_spec_process)?;
-                target_spec_process
-                    .arg("--print=target-spec-json")
+                let mut target_std_support_process = rustc.workspace_process();
+                apply_env_config(gctx, &mut target_std_support_process)?;
+                target_std_support_process
+                    .arg("--print=target-standard-library-support")
                     .arg("-Zunstable-options")
                     .args(&rustflags)
                     .env_remove("RUSTC_LOG");
 
-                kind.add_target_arg(&mut target_spec_process);
+                kind.add_target_arg(&mut target_std_support_process);
 
                 #[derive(Deserialize)]
-                struct Metadata {
-                    pub std: Option<bool>,
+                struct StdSupport<'a> {
+                    supported: Vec<Cow<'a, str>>,
                 }
 
-                #[derive(Deserialize)]
-                struct TargetSpec {
-                    pub metadata: Metadata,
-                }
-
-                if let Ok(output) = target_spec_process.output() {
-                    if let Ok(spec) = serde_json::from_slice::<TargetSpec>(&output.stdout) {
-                        supports_std = spec.metadata.std;
+                if let Ok(output) = target_std_support_process.output() {
+                    if let Ok(std_support) =
+                        serde_json::from_slice::<StdSupport<'_>>(&output.stdout)
+                    {
+                        supports_std =
+                            Some(std_support.supported.iter().any(|krate| krate == "std"));
                     }
                 }
             }
